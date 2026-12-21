@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="mn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CPU Төлөвлөлтийн Симулятор (FCFS, SJF, RR)</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 980px; margin: 24px auto; padding: 0 16px; background: #f8fafc; color: #0f172a; }
+    h1 { margin-bottom: 4px; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 10px; }
+    input, button { padding: 8px 12px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 14px; }
+    button { background: #2563eb; color: #fff; border: none; cursor: pointer; }
+    button.secondary { background: #475569; }
+    button.ps-btn { background: #0f766e; }
+    button.danger { background: #dc2626; padding: 4px 8px; font-size: 12px; }
+    .error { color: #b91c1c; background: #fee2e2; padding: 8px 12px; border-radius: 6px; margin-top: 8px; display: none; }
+    .success { color: #065f46; background: #d1fae5; padding: 8px 12px; border-radius: 6px; margin-top: 8px; display: none; font-family: ui-monospace, monospace; font-size: 13px; word-break: break-all; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+    th, td { border: 1px solid #cbd5e1; padding: 8px; text-align: center; }
+    th { background: #f1f5f9; }
+    .gantt { display: flex; align-items: stretch; margin: 12px 0 28px; min-height: 44px; overflow-x: auto; }
+    .block { position: relative; display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 600; border-right: 1px solid #fff; min-width: 34px; }
+    .block .start { position: absolute; bottom: -20px; left: 0; color: #334155; font-size: 11px; font-weight: normal; }
+    .block .end { position: absolute; bottom: -20px; right: 0; color: #334155; font-size: 11px; font-weight: normal; }
+  </style>
+</head>
+<body>
+  <h1>CPU Төлөвлөлтийн Симулятор</h1>
+  <p>FCFS, SJF (Non-preemptive), Round Robin (RR) алгоритмууд болон харьцуулах хүснэгт</p>
+
+  <!-- 1. ОРОЛТ -->
+  <div class="card">
+    <h3>1. Оролт</h3>
+    <div class="row">
+      <input id="pName" placeholder="Нэр (ж: P1)" maxlength="6" />
+      <input id="pBurst" type="number" placeholder="Ажиллах хугацаа (BT)" min="1" />
+      <input id="pArrival" type="number" placeholder="Ирэх цаг (AT)" min="0" value="0" />
+      <button onclick="addProcess()">+ Процесс нэмэх</button>
+    </div>
+    <div class="row">
+      <label>RR Quantum (Q): <input id="quantum" type="number" value="2" min="1" max="50" style="width:80px;" /></label>
+      <button onclick="runAll()">Тооцоолох</button>
+      <button class="ps-btn" onclick="copyPsCommand()">Copy gantt.ps1 command</button>
+      <button class="secondary" onclick="loadSample()">Жишээ ачаалах</button>
+      <button class="secondary" onclick="clearAll()">Цэвэрлэх</button>
+    </div>
+    <div id="errorBox" class="error"></div>
+    <div id="cmdBox" class="success"></div>
+    <table id="inputTable">
+      <thead><tr><th>Нэр</th><th>Ажиллах хугацаа (BT)</th><th>Ирэх цаг (AT)</th><th>Устгах</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <!-- 2. ГАРАЛТ -->
+  <div id="output"></div>
+
+  <script>
+    const COLORS = ["#2563eb", "#059669", "#d97706", "#7c3aed", "#db2777", "#0891b2", "#4f46e5", "#be123c"];
+    const NAME_REGEX = /^[A-Za-z][A-Za-z0-9]{0,5}$/;
+    let processes = [];
+
+    function showError(msg) {
+      const box = document.getElementById("errorBox");
+      document.getElementById("cmdBox").style.display = "none";
+      box.textContent = msg;
+      box.style.display = "block";
+    }
+    function hideMessages() {
+      document.getElementById("errorBox").style.display = "none";
+      document.getElementById("cmdBox").style.display = "none";
+    }
+    function showCommand(cmd) {
+      const box = document.getElementById("cmdBox");
+      document.getElementById("errorBox").style.display = "none";
+      box.textContent = "Copied: " + cmd;
+      box.style.display = "block";
+    }
+
+    function renderInputTable() {
+      const tbody = document.querySelector("#inputTable tbody");
+      tbody.innerHTML = processes.map((p, i) => `
+        <tr>
+          <td>${p.name}</td><td>${p.burst}</td><td>${p.arrival}</td>
+          <td><button class="danger" onclick="removeProcess(${i})">Устгах</button></td>
+        </tr>`).join("");
+    }
+
+    function addProcess() {
+      hideMessages();
+      const name = document.getElementById("pName").value.trim().toUpperCase();
+      const burst = Number(document.getElementById("pBurst").value);
+      const arrival = Number(document.getElementById("pArrival").value);
+
+      if (!name) return showError("Алдаа: Процессын нэр хоосон байж болохгүй.");
+      if (!NAME_REGEX.test(name)) return showError("Алдаа: Нэр үсгээр эхэлж, зөвхөн үсэг/тоотой 1–6 тэмдэгт байна (ж: P1, A).");
+      if (processes.some(p => p.name === name)) return showError("Алдаа: Ийм нэртэй процесс аль хэдийн байна.");
+      if (!Number.isInteger(burst) || burst <= 0) return showError("Алдаа: Ажиллах хугацаа (BT) нь 0-ээс их бүхэл тоо байх ёстой.");
+      if (!Number.isInteger(arrival) || arrival < 0) return showError("Алдаа: Ирэх цаг (AT) нь сөрөг биш бүхэл тоо байх ёстой.");
+
+      processes.push({ name, burst, arrival, color: COLORS[processes.length % COLORS.length] });
+      document.getElementById("pName").value = "";
+      document.getElementById("pBurst").value = "";
+      renderInputTable();
+    }
+
+    function removeProcess(idx) { processes.splice(idx, 1); renderInputTable(); }
+    function clearAll() {
+      processes = [];
+      renderInputTable();
+      document.getElementById("output").innerHTML = "";
+      hideMessages();
+    }
+
+    function loadSample() {
+      hideMessages();
+      processes = [
+        { name: "P1", burst: 5, arrival: 0, color: COLORS[0] },
+        { name: "P2", burst: 3, arrival: 0, color: COLORS[1] },
+        { name: "P3", burst: 2, arrival: 0, color: COLORS[2] }
+      ];
+      document.getElementById("quantum").value = 2;
+      renderInputTable();
+      runAll();
+    }
+
+    function copyPsCommand() {
+      if (processes.length < 2 || processes.length > 8) {
+        return showError("Алдаа: gantt.ps1 нь 2–8 процесс шаарддаг.");
+      }
+      const q = Number(document.getElementById("quantum").value);
+      if (!Number.isInteger(q) || q < 1 || q > 50) {
+        return showError("Алдаа: gantt.ps1 дээр Q нь 1–50 хооронд байх ёстой.");
+      }
+      const procs = processes.map(p => `${p.name}:${p.burst}:${p.arrival}`).join(",");
+      const cmd = `.\\gantt.ps1 -Algo All -Q ${q} -Proc ${procs}`;
+
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(cmd).then(
+          () => showCommand(cmd),
+          () => showCommand(cmd)
+        );
+      } else {
+        showCommand(cmd);
+      }
+    }
+
+    // --- 2. ТООЦОО ---
+    function calcMetrics(list, completion) {
+      let totalTAT = 0, totalWT = 0;
+      const rows = list.map(p => {
+        const ct = completion[p.name];
+        const tat = ct - p.arrival;
+        const wt = tat - p.burst;
+        totalTAT += tat; totalWT += wt;
+        return { name: p.name, at: p.arrival, bt: p.burst, ct, tat, wt };
+      });
+      return { rows, avgTAT: totalTAT / list.length, avgWT: totalWT / list.length };
+    }
+
+    function runFCFS(list) {
+      const sorted = [...list].sort((a, b) => a.arrival - b.arrival);
+      let time = 0; const gantt = [], completion = {};
+      for (const p of sorted) {
+        if (time < p.arrival) { gantt.push({ name: "Сул", start: time, end: p.arrival, color: "#94a3b8" }); time = p.arrival; }
+        gantt.push({ name: p.name, start: time, end: time + p.burst, color: p.color });
+        time += p.burst;
+        completion[p.name] = time;
+      }
+      return { title: "FCFS (First-Come, First-Served)", gantt, ...calcMetrics(list, completion) };
+    }
+
+    function runSJF(list) {
+      const remaining = [...list];
+      let time = 0; const gantt = [], completion = {};
+      while (remaining.length > 0) {
+        const ready = remaining.filter(p => p.arrival <= time);
+        if (ready.length === 0) {
+          const nextAt = Math.min(...remaining.map(p => p.arrival));
+          gantt.push({ name: "Сул", start: time, end: nextAt, color: "#94a3b8" });
+          time = nextAt; continue;
+        }
+        ready.sort((a, b) => a.burst - b.burst || a.arrival - b.arrival);
+        const p = ready[0];
+        gantt.push({ name: p.name, start: time, end: time + p.burst, color: p.color });
+        time += p.burst;
+        completion[p.name] = time;
+        remaining.splice(remaining.indexOf(p), 1);
+      }
+      return { title: "SJF (Non-preemptive)", gantt, ...calcMetrics(list, completion) };
+    }
+
+    function runRR(list, q) {
+      const sorted = [...list].sort((a, b) => a.arrival - b.arrival);
+      const rem = {}; sorted.forEach(p => rem[p.name] = p.burst);
+      const queue = [], gantt = [], completion = {};
+      let i = 0, time = 0;
+
+      while (i < sorted.length || queue.length > 0) {
+        if (queue.length === 0 && i < sorted.length && sorted[i].arrival > time) {
+          gantt.push({ name: "Сул", start: time, end: sorted[i].arrival, color: "#94a3b8" });
+          time = sorted[i].arrival;
+        }
+        while (i < sorted.length && sorted[i].arrival <= time) queue.push(sorted[i++]);
+        const p = queue.shift();
+        const run = Math.min(q, rem[p.name]);
+        gantt.push({ name: p.name, start: time, end: time + run, color: p.color });
+        time += run;
+        rem[p.name] -= run;
+        while (i < sorted.length && sorted[i].arrival <= time) queue.push(sorted[i++]);
+        if (rem[p.name] > 0) queue.push(p);
+        else completion[p.name] = time;
+      }
+      return { title: `Round Robin (Q=${q})`, gantt, ...calcMetrics(list, completion) };
+    }
+
+    // --- 3. ГАРАЛТ ---
+    function renderResult(res) {
+      const ganttHtml = res.gantt.map((b, idx) => `
+        <div class="block" style="flex:${b.end - b.start}; background:${b.color};">
+          ${b.name}
+          <span class="start">${idx === 0 ? b.start : ""}</span>
+          <span class="end">${b.end}</span>
+        </div>`).join("");
+      const rowsHtml = res.rows.map(r => `
+        <tr><td>${r.name}</td><td>${r.at}</td><td>${r.bt}</td><td>${r.ct}</td><td>${r.tat}</td><td>${r.wt}</td></tr>`).join("");
+      return `
+        <div class="card">
+          <h3>${res.title}</h3>
+          <div class="gantt">${ganttHtml}</div>
+          <table>
+            <thead><tr><th>Процесс</th><th>AT</th><th>BT</th><th>Дууссан (CT)</th><th>Эргэлт (TAT)</th><th>Хүлээлт (WT)</th></tr></thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+          <p><strong>Дундаж эргэлтийн хугацаа (Avg TAT):</strong> ${res.avgTAT.toFixed(2)} &nbsp;|&nbsp;
+             <strong>Дундаж хүлээлтийн хугацаа (Avg WT):</strong> ${res.avgWT.toFixed(2)}</p>
+        </div>`;
+    }
+
+    function runAll() {
+      hideMessages();
+      if (processes.length === 0) return showError("Алдаа: Эхлээд дор хаяж 1 процесс оруулна уу.");
+      const q = Number(document.getElementById("quantum").value);
+      if (!Number.isInteger(q) || q < 1 || q > 50) return showError("Алдаа: Quantum (Q) нь 1–50 хооронд бүхэл тоо байх ёстой.");
+
+      const results = [runFCFS(processes), runSJF(processes), runRR(processes, q)];
+      const compareHtml = `
+        <div class="card">
+          <h3>2. Харьцуулах хүснэгт (Нэмэлт боломж)</h3>
+          <table>
+            <thead><tr><th>Алгоритм</th><th>Дундаж эргэлт (Avg TAT)</th><th>Дундаж хүлээлт (Avg WT)</th></tr></thead>
+            <tbody>
+              ${results.map(r => `<tr><td>${r.title}</td><td>${r.avgTAT.toFixed(2)}</td><td>${r.avgWT.toFixed(2)}</td></tr>`).join("")}
+            </tbody>
+          </table>
+        </div>`;
+      document.getElementById("output").innerHTML = compareHtml + results.map(renderResult).join("");
+    }
+  </script>
+</body>
+</html>
